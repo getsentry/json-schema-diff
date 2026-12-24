@@ -734,8 +734,21 @@ impl<F: FnMut(Change)> DiffWalker<F> {
         rhs: &mut SchemaObject,
     ) -> Result<(), Error> {
         self.resolve_references(lhs, rhs)?;
-        Self::collapse_object_any_of(lhs);
-        Self::collapse_object_any_of(rhs);
+        // Collapsing only one side of two anyOf schemas would skip diff_any_of() and
+        // compare the collapsed object's properties against the other union's empty
+        // top-level properties. In that case, keep both unions intact so their branches
+        // are diffed pairwise instead.
+        let both_have_any_of =
+            lhs.subschemas().any_of.is_some() && rhs.subschemas().any_of.is_some();
+        let originals = both_have_any_of.then(|| (lhs.clone(), rhs.clone()));
+        let lhs_collapsed = Self::collapse_object_any_of(lhs);
+        let rhs_collapsed = Self::collapse_object_any_of(rhs);
+        if let Some((lhs_original, rhs_original)) = originals {
+            if lhs_collapsed != rhs_collapsed {
+                *lhs = lhs_original;
+                *rhs = rhs_original;
+            }
+        }
         let is_lhs_split = Self::split_types(lhs);
         let is_rhs_split = Self::split_types(rhs);
         self.diff_any_of(json_path, is_rhs_split, lhs, rhs)?;
