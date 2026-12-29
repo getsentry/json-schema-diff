@@ -16,6 +16,7 @@ pub struct DiffWalker<F: FnMut(Change)> {
     pub rhs_root: RootSchema,
     lhs_resolver: Resolver,
     rhs_resolver: Resolver,
+    visited_refs: BTreeSet<(Option<String>, Option<String>)>,
 }
 
 impl<F: FnMut(Change)> DiffWalker<F> {
@@ -28,6 +29,7 @@ impl<F: FnMut(Change)> DiffWalker<F> {
             rhs_root,
             lhs_resolver,
             rhs_resolver,
+            visited_refs: BTreeSet::new(),
         }
     }
 
@@ -52,12 +54,14 @@ impl<F: FnMut(Change)> DiffWalker<F> {
                 for (j, r) in rhs_any_of.iter_mut().enumerate() {
                     let mut count = 0;
                     let counter = |_change: Change| count += 1;
-                    DiffWalker::new(
+                    let mut sub_walker = DiffWalker::new(
                         Box::new(counter) as Box<dyn FnMut(Change)>,
                         self.lhs_root.clone(),
                         self.rhs_root.clone(),
-                    )
-                    .diff("", l, r)?;
+                    );
+                    sub_walker.visited_refs = self.visited_refs.clone();
+                    sub_walker.diff("", l, r)?;
+                    drop(sub_walker);
                     mat[(i, j)] = count;
                 }
             }
@@ -614,6 +618,32 @@ impl<F: FnMut(Change)> DiffWalker<F> {
         &mut self,
         json_path: &str,
         // Whether we are comparing elements in any_of subschemas
+        comparing_any_of: bool,
+        lhs: &mut SchemaObject,
+        rhs: &mut SchemaObject,
+    ) -> Result<(), Error> {
+        let ref_pair = if lhs.reference.is_some() || rhs.reference.is_some() {
+            let pair = (lhs.reference.clone(), rhs.reference.clone());
+            if !self.visited_refs.insert(pair.clone()) {
+                return Ok(());
+            }
+            Some(pair)
+        } else {
+            None
+        };
+
+        let result = self.do_diff_resolved(json_path, comparing_any_of, lhs, rhs);
+
+        if let Some(pair) = ref_pair {
+            self.visited_refs.remove(&pair);
+        }
+
+        result
+    }
+
+    fn do_diff_resolved(
+        &mut self,
+        json_path: &str,
         comparing_any_of: bool,
         lhs: &mut SchemaObject,
         rhs: &mut SchemaObject,
