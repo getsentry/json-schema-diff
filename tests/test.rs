@@ -14,3 +14,52 @@ fn test_from_fixtures() {
     };
     glob!("../tests/fixtures", "**/*.json", test);
 }
+
+#[test]
+fn test_recursive_schema_no_stack_overflow() {
+    let schema: Value = serde_json::json!({
+        "$ref": "#/definitions/recursive_array",
+        "definitions": {
+            "recursive_array": {
+                "type": "array",
+                "items": {
+                    "$ref": "#/definitions/recursive_array"
+                }
+            }
+        }
+    });
+
+    let changes = diff(schema.clone(), schema).unwrap();
+    assert!(changes.is_empty(), "expected no changes, got: {changes:?}");
+}
+
+#[test]
+fn test_recursive_schema_detects_changes() {
+    let lhs: Value = serde_json::json!({
+        "$ref": "#/definitions/node",
+        "definitions": {
+            "node": {
+                "type": "object",
+                "properties": {
+                    "value": { "type": "string" },
+                    "next": { "$ref": "#/definitions/node" }
+                }
+            }
+        }
+    });
+    let rhs: Value = serde_json::json!({
+        "$ref": "#/definitions/node",
+        "definitions": {
+            "node": {
+                "type": "object",
+                "properties": {
+                    "value": { "type": "integer" },
+                    "next": { "$ref": "#/definitions/node" }
+                }
+            }
+        }
+    });
+
+    let changes = diff(lhs, rhs).unwrap();
+    assert!(!changes.is_empty(), "expected changes on recursive schema");
+}
